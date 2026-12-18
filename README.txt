@@ -43,3 +43,6 @@ LIMITAÇÕES IMPORTANTES
 ATRIBUIÇÃO
 Fonte cartográfica: INTERMAT - Instituto de Terras de Mato Grosso.
 Projeto: GRO Monitor Territorial Denise.
+
+
+VERSAO 3: inclui consultas alternativas às camadas oficiais do INTERMAT (FeatureServer e MapServer), validação para impedir carregar outra cidade por engano e exportação KML compatível com Polygon/MultiPolygon. Após carregar uma vez com internet, o limite fica salvo no aparelho para uso offline.

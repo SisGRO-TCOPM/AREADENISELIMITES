@@ -1,4 +1,4 @@
-const CACHE_NAME = "gro-monitor-denise-v2";
+const CACHE_NAME = "gro-monitor-denise-v3";
 const APP_FILES = ["./", "./index.html", "./style.css", "./app.js", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {

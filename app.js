@@ -4,10 +4,14 @@
 */
 "use strict";
 
-// Tenta primeiro o FeatureServer (GeoJSON) e mantém o MapServer como alternativa.
+// Fontes oficiais alternativas do INTERMAT. Todas consultam apenas o código IBGE de Denise.
+// A camada municipal usa mn_no como campo codificado (código IBGE -> nome do município).
 const BOUNDARY_QUERIES = [
-  "https://intergeo.intermat.mt.gov.br/server/rest/services/INTERMAT_CARTOGRAFIA/LIM_LIMITE_POLITICO_ADMINISTRATIVO_A/FeatureServer/0/query?where=mn_no%3D%275103452%27&outFields=mn_no%2Cmn_cod&returnGeometry=true&outSR=4326&f=geojson",
-  "https://intergeo.intermat.mt.gov.br/server/rest/services/INTERMAT_CARTOGRAFIA/LIM_LIMITE_POLITICO_ADMINISTRATIVO_A/MapServer/0/query?where=mn_no%3D%275103452%27&outFields=mn_no%2Cmn_cod&returnGeometry=true&outSR=4326&f=json"
+  "https://intergeo.intermat.mt.gov.br/server/rest/services/INTERMAT_CARTOGRAFIA/LIM_LIMITE_POLITICO_ADMINISTRATIVO_A/FeatureServer/0/query?where=mn_no%3D%275103452%27&outFields=*&returnGeometry=true&outSR=4326&f=geojson",
+  "https://intergeo.intermat.mt.gov.br/server/rest/services/INTERMAT_CARTOGRAFIA/LIM_LIMITE_POLITICO_ADMINISTRATIVO_A/MapServer/0/query?where=mn_no%3D%275103452%27&outFields=*&returnGeometry=true&outSR=4326&f=geojson",
+  "https://intergeo.intermat.mt.gov.br/server/rest/services/INTERMAT_CARTOGRAFIA/Base_Cartografica_Completa/FeatureServer/13/query?where=mn_no%3D%275103452%27&outFields=*&returnGeometry=true&outSR=4326&f=geojson",
+  "https://intergeo.intermat.mt.gov.br/server/rest/services/INTERGEO/Base_Cartografica/FeatureServer/13/query?where=mn_no%3D%275103452%27&outFields=*&returnGeometry=true&outSR=4326&f=geojson",
+  "https://intergeo.intermat.mt.gov.br/server/rest/services/INTERMAT_CARTOGRAFIA/Base_Cartografica_Completa/MapServer/13/query?where=mn_no%3D%275103452%27&outFields=*&returnGeometry=true&outSR=4326&f=json"
 ];
 
 const DB_NAME = "GRO_Monitor_Denise";
@@ -80,7 +84,7 @@ function drawBoundary(data) {
 
 async function fetchOfficialBoundary() {
   const cached = await readBoundary().catch(() => null);
-  if (cached) {
+  if (cached?.geometry) {
     drawBoundary(cached);
     $("statusDetail").textContent = "Limite municipal carregado do armazenamento offline.";
     return;
@@ -92,60 +96,76 @@ async function fetchOfficialBoundary() {
   }
 
   $("boundaryState").textContent = "CARREGANDO...";
-  $("statusDetail").textContent = "Consultando a base cartográfica oficial do INTERMAT...";
+  $("statusDetail").textContent = "Consultando as camadas oficiais do INTERMAT...";
   const failures = [];
 
   for (const url of BOUNDARY_QUERIES) {
     try {
       const response = await fetch(url, { method: "GET", cache: "no-store" });
       if (!response.ok) throw new Error("HTTP " + response.status);
-      const result = await response.json();
+      const raw = await response.text();
+      let result;
+      try { result = JSON.parse(raw); }
+      catch (_) { throw new Error("Resposta do serviço não está em JSON: " + raw.slice(0, 100)); }
       if (result.error) throw new Error(result.error.message || "Erro retornado pelo serviço cartográfico.");
 
       let feature = null;
       if (result.type === "FeatureCollection" && Array.isArray(result.features)) {
-        feature = result.features.find(item =>
-          String(item.properties?.mn_no ?? "") === "5103452"
-        ) || result.features[0] || null;
+        const features = result.features;
+        // A consulta deve devolver Denise. Nunca usa a primeira feição de uma lista genérica,
+        // pois isso poderia classificar outro município como Denise.
+        feature = features.find(item => {
+          const props = item.properties || {};
+          const values = [props.mn_no, props.mn_cod, props.codigo_ibge, props.cod_ibge]
+            .map(v => String(v ?? "").trim().toUpperCase());
+          return values.includes("5103452") || values.includes("DENISE");
+        });
+        if (!feature && features.length === 1) feature = features[0];
+        if (!feature) throw new Error("A consulta não identificou uma única feição de DENISE (5103452). Feições retornadas: " + features.length);
       } else if (Array.isArray(result.features) && result.features.length) {
-        const item = result.features.find(item =>
-          String(item.attributes?.mn_no ?? "") === "5103452"
-        ) || result.features[0];
+        const features = result.features;
+        const matched = features.find(item => {
+          const a = item.attributes || {};
+          return [a.mn_no, a.mn_cod, a.codigo_ibge, a.cod_ibge].some(v =>
+            ["5103452", "DENISE"].includes(String(v ?? "").trim().toUpperCase()));
+        });
+        const item = matched || (features.length === 1 ? features[0] : null);
+        if (!item) throw new Error("A consulta ArcGIS retornou mais de uma feição sem identificar Denise.");
         if (item.geometry?.rings) feature = ringsToGeoJSON(item.geometry.rings);
       }
 
-      if (!feature?.geometry) throw new Error("A consulta não retornou a geometria do município de Denise (código IBGE 5103452).");
+      if (!feature?.geometry && result.geometry?.rings) feature = ringsToGeoJSON(result.geometry.rings);
+      if (!feature?.geometry) throw new Error("O serviço não retornou a geometria do município.");
       if (!["Polygon", "MultiPolygon"].includes(feature.geometry.type)) {
-        throw new Error("O serviço retornou uma geometria em formato inesperado: " + feature.geometry.type);
+        throw new Error("Geometria em formato inesperado: " + feature.geometry.type);
       }
 
       const geojson = {
         type: "Feature",
         properties: {
           ...(feature.properties || {}),
-          municipio: "DENISE",
-          uf: "MT",
-          codigo_ibge: "5103452",
-          fonte: "INTERMAT-MT"
+          municipio: "DENISE", uf: "MT", codigo_ibge: "5103452",
+          fonte: "INTERMAT-MT / Base Cartográfica Oficial"
         },
         geometry: feature.geometry
       };
       await saveBoundary(geojson);
       drawBoundary(geojson);
-      $("statusDetail").textContent = "Limite oficial do INTERMAT carregado e salvo neste aparelho para uso offline.";
+      $("statusDetail").textContent = "Limite municipal de Denise carregado da base oficial do INTERMAT e salvo neste aparelho para uso offline.";
       return;
     } catch (error) {
-      console.error("Falha ao consultar limite municipal:", error);
+      console.error("Falha na consulta INTERMAT:", url, error);
       failures.push(error.name + ": " + error.message);
     }
   }
 
   $("boundaryState").textContent = "FALHA NO DOWNLOAD";
   $("statusDetail").textContent =
-    "Não foi possível obter o polígono de Denise no serviço do INTERMAT. " +
-    "Detalhes: " + failures.join(" | ") +
-    ". O GPS continua funcionando, mas a classificação territorial aguarda o limite.";
+    "Não foi possível carregar o limite municipal nas camadas oficiais do INTERMAT. " +
+    "O GPS continua funcionando, mas a classificação territorial aguarda o polígono. " +
+    "Diagnóstico: " + failures.join(" | ");
 }
+
 /* ArcGIS entrega anéis. O GeoJSON usa Polygon; a regra par/ímpar
    abaixo também trata anéis internos ao testar o ponto. */
 function ringsToGeoJSON(rings) {
@@ -294,22 +314,25 @@ function stopMonitoring() {
 }
 
 function downloadKML() {
-  if (!boundary) return;
-  const rings = boundary.geometry.coordinates;
-  const outer = rings[0].map(p => `${p[0]},${p[1]},0`).join(" ");
-  const holes = rings.slice(1).map(ring =>
-    `<innerBoundaryIs><LinearRing><coordinates>${ring.map(p => `${p[0]},${p[1]},0`).join(" ")}</coordinates></LinearRing></innerBoundaryIs>`
-  ).join("");
+  if (!boundary?.geometry) return;
+  const geometry = boundary.geometry;
+  const polygons = geometry.type === "MultiPolygon" ? geometry.coordinates : [geometry.coordinates];
+  const polygonKml = polygons.map(rings => {
+    const outer = rings[0].map(p => `${p[0]},${p[1]},0`).join(" ");
+    const holes = rings.slice(1).map(ring =>
+      `<innerBoundaryIs><LinearRing><coordinates>${ring.map(p => `${p[0]},${p[1]},0`).join(" ")}</coordinates></LinearRing></innerBoundaryIs>`
+    ).join("");
+    return `<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>${outer}</coordinates></LinearRing></outerBoundaryIs>${holes}</Polygon>`;
+  }).join("");
   const kml = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Limite Municipal de Denise-MT</name>
 <Placemark><name>DENISE - MT</name><description>Fonte: INTERMAT-MT. Código IBGE 5103452.</description>
-<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>${outer}</coordinates></LinearRing></outerBoundaryIs>${holes}</Polygon>
-</Placemark></Document></kml>`;
+<MultiGeometry>${polygonKml}</MultiGeometry></Placemark></Document></kml>`;
   const blob = new Blob([kml], { type: "application/vnd.google-earth.kml+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = "limite_municipal_denise_mt.kml"; a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 $("startBtn").addEventListener("click", startMonitoring);
