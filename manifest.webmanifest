@@ -1,0 +1,19 @@
+{
+  "name": "GRO Monitor Territorial Denise",
+  "short_name": "GRO Denise",
+  "description": "Monitoramento GPS dos limites territoriais de Denise-MT.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef2f6",
+  "theme_color": "#142d46",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
